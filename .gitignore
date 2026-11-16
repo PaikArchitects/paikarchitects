@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local-only master handoff
+/docs/handoff/포트폴리오_전체인계_261104.md
