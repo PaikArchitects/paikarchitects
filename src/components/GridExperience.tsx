@@ -85,6 +85,15 @@ const easeOutCubic = (p: number) => 1 - Math.pow(1 - p, 3)
 /** 디바이스 픽셀 스냅 — 각 변을 한 번씩만 스냅하고 폭·높이는 변의 차로 구한다 */
 const snapDev = (v: number, dpr: number) => Math.round(v * dpr) / dpr
 
+// 캐시에서 이미 불러온 카드와 새로 로드된 카드를 같은 시점에 표시한다.
+function revealGridThumbnail(image: HTMLImageElement | null) {
+  if (!image?.complete || !image.naturalWidth || image.dataset.decoded) return
+  const reveal = () => { image.dataset.decoded = 'ready' }
+  if (typeof image.decode !== 'function') return reveal()
+  image.dataset.decoded = 'pending'
+  image.decode().then(reveal, () => { delete image.dataset.decoded })
+}
+
 // 썸네일 4:3 크롭(gridThumb43)은 imageUrl.ts로 이동했다 — GridContentArea의 morph 하위
 // 레이어가 같은 함수·같은 인자를 써야 캐시가 맞기 때문이다 (GRID_MORPH_fix 작업 ①).
 // 콘텐츠 morph의 **도착** 이미지는 여전히 원본 URL이다 — 원본 비율 morph의 소스 (§4-3).
@@ -516,6 +525,12 @@ export function GridExperience({ projects, initialSlug }: GridExperienceProps) {
           height: 100%;
           object-fit: cover;
           display: block;
+          opacity: 0;
+          transition: opacity 150ms ease-out;
+        }
+        .gm-frame img[data-decoded="ready"] { opacity: 1; }
+        @media (prefers-reduced-motion: reduce) {
+          .gm-frame img { transition: none; }
         }
         .gm-meta { padding-top: ${META_PT}px; }
         .gm-meta { transition: opacity ${FADE_MS}ms ease; }
@@ -596,7 +611,7 @@ export function GridExperience({ projects, initialSlug }: GridExperienceProps) {
           if (!project) return null
           const award = project.awards?.find(a => a.visible !== false)?.title
           // hotspot은 CSS objectPosition이 아니라 Sanity 크롭 URL로 전달한다 (§4-2 — 이중 크롭 방지)
-          const hotspot = project.coverHotspot
+          const coverSrc = project.coverImage ? gridThumb43(project.coverImage, 800, project.coverHotspot) : null
           return (
             <div
               key={project.id}
@@ -625,10 +640,13 @@ export function GridExperience({ projects, initialSlug }: GridExperienceProps) {
                   원본 비율이 필요한 곳은 콘텐츠 커버뿐이며, 그 소스는 img가 아니라
                   Sanity metadata(project.coverRatio)다 (§4-4) */}
               <div className="gm-frame" style={{ background: project.coverColor ?? COVER_FALLBACK }}>
-                {project.coverImage && (
+                {coverSrc && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={gridThumb43(project.coverImage, 800, hotspot)}
+                    key={coverSrc}
+                    ref={revealGridThumbnail}
+                    src={coverSrc}
+                    onLoad={event => revealGridThumbnail(event.currentTarget)}
                     alt={project.title.en}
                     loading="lazy"
                     decoding="async"
@@ -787,6 +805,7 @@ export function GridExperience({ projects, initialSlug }: GridExperienceProps) {
           <MobileGridContent project={selected} onBack={closeProject} />
         ) : (
           <GridContentArea
+            key={selected.id}
             project={selected}
             mode={contentMode}
             enterRect={enterRectRef.current}

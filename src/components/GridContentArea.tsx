@@ -15,11 +15,14 @@
 // ⚠ 모든 morph rect·트랙 translate는 px 정수 계산이다. transform 퍼센트 정렬은 쓰지 않는다
 //   (Safari 정렬 파손 방지 — 링월과 동일 원칙).
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CreditsSlide, DiagramSetSlide, ImageSlide, PortableTextBlock, Project, ProjectSlide, QuoteSlide, TextSlide, VideoSlide } from '@/types'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { GridCoverImage, type CoverImageStatus } from './GridCoverImage'
+import type { CreditsSlide, DiagramSetSlide, ImageSlide, Project, ProjectSlide, QuoteSlide, VideoSlide } from '@/types'
+import { DesktopTextSlide, getDesktopTextSlideWidth } from './DesktopTextSlide'
 import { useFinePointer } from '@/hooks/useFinePointer'
 import { BilingualText } from '@/lib/bilingual'
 import { sizeLabel, sizeValue, splitRole } from '@/lib/projectMeta'
+import { ProjectSummary } from './ProjectSummary'
 // gridThumb43: 그리드 카드와 **동일한** 4:3 크롭 URL — 역-morph 상위(도착=카드)가 카드와
 // 같은 화각으로 안착하려면 함수·인자(800·coverHotspot)가 카드 쪽과 정확히 같아야 한다.
 // sanityThumb: 폭 전용(크롭 없음) — 진입 morph 하위 레이어용 (GRID_MORPH_crop_match §2)
@@ -40,9 +43,8 @@ const META_SLOT_W = INFO_SLIDE_W + META_PAD_X * 2
 // 260804: 폭 240→270 확대에 따른 재산출. 기존 175 → 160 (비례 146 + 여유 14)
 const TITLE_SET_MIN_H = 160
 const CREDITS_SLIDE_W = 420
-const TEXT_SLIDE_W = 560     // 서술문 — 한글 본문 가독 폭
 const QUOTE_SLIDE_W = 460    // 인용문 — 본문보다 좁게 하여 위계 부여
-// 텍스트·인용 슬라이드 좌우 인셋. 폭 상수(rects·모프 참조)는 불변, 내부만 좁힌다
+// 인용 슬라이드 내부의 좌우 여백
 const SLIDE_TEXT_INSET = 40
 const SLIDE_GAP_PX = 24
 const TRACK_INSET = 24       // 트랙 뷰포트 좌측 오프셋 — 뷰포트 좌측 모서리가 곧 클립 라인 (Back/타이틀 좌측 라인과 정렬)
@@ -55,8 +57,6 @@ const MORPH_FADE_MS = 250    // 모프 레이어 페이드아웃
 const BACKDROP_FADE_MS = 300
 // 역-morph 도착 직전 상위 레이어(카드 썸네일)로 크로스페이드하는 리드 타임 (작업 ③)
 const MORPH_SWAP_LEAD_MS = 200
-// 원본 교체 페이드 — 짧을수록 두 크롭(4:3 썸네일 / 원본 비율)이 겹쳐 보이는 구간이 줄어 덜 튄다
-const FULL_FADE_MS = 120
 const SLIDE_H_RATIO = 0.72     // image·credits·info 슬라이드 높이 (뷰포트 대비)
 const DIAGRAM_H_RATIO = 0.48   // diagramSet·단일 다이어그램 이미지 영역 높이 (뷰포트 대비)
 
@@ -64,7 +64,6 @@ const DIAGRAM_H_RATIO = 0.48   // diagramSet·단일 다이어그램 이미지 �
 // 메타 본문은 트랙 자식 0으로 렌더된다 — 트랙의 translateX/transition을 물려받아 동기화.
 // 트랙이 높이를 맞추므로 bleed 보정(구 META_BLEED)은 구조적으로 불필요해졌다.
 const META_TOP_PAD = 28   // BACK 위 상단 여백 — 상단 붙음 완화 (28 상한)
-const META_GAP = 18       // 메타 세로 스택 gap (기존 24 → 18, 하단 압축)
 const META_MARGIN = 24    // sticky 최좌측 고정선 — 뷰포트 좌측 여백 (TRACK_INSET과 동일값)
 
 // 역-morph 여유 — 부모(GridExperience)의 언마운트 타이머가 이 값 이상이어야 한다
@@ -122,14 +121,14 @@ function splitCaption(caption: string): { label: string; description: string } {
 }
 
 // ── 이미지 슬라이드: 외피가 계산 폭을 예약 — img는 박스를 100% 채움 (기존 slide-img 시각 결과 유지) ──
-function ImageSlideView({ slide }: { slide: ImageSlide }) {
+function ImageSlideView({ slide, children }: { slide: ImageSlide; children?: React.ReactNode }) {
   const en = slide.caption?.en ? splitCaption(slide.caption.en) : null
   const ko = slide.caption?.ko ? splitCaption(slide.caption.ko) : null
 
   return (
     <div style={{ height: '100%', position: 'relative' }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      {children ?? <img
         src={slide.src}
         alt=""
         draggable={false}
@@ -139,7 +138,7 @@ function ImageSlideView({ slide }: { slide: ImageSlide }) {
           objectFit: 'cover',
           display: 'block',
         }}
-      />
+      />}
       {slide.caption && (
         <div style={{
           position: 'absolute',
@@ -318,67 +317,6 @@ function DiagramSetSlideView({ slide, active, finePointer, onHoverChange }: {
         <div style={{ fontSize: 11, opacity: 0.5, color: '#0a0908', marginTop: 4 }}>
           {String(subIdx + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
         </div>
-      </div>
-    </div>
-  )
-}
-
-// ── 본문 텍스트: 좌정렬, 슬라이드 높이 내 수직 중앙. 폭은 상수 ──
-function renderBlocks(blocks: PortableTextBlock[], opacity: number) {
-  return blocks.map((block, i) => (
-    <p key={block._key ?? i} style={{
-      margin: 0,
-      fontFamily: FONT,
-      fontSize: 14,
-      fontWeight: 300,
-      lineHeight: 1.75,
-      letterSpacing: '-0.01em',
-      color: '#0a0908',
-      opacity,
-      wordBreak: 'keep-all',
-      whiteSpace: 'pre-line',
-    }}>
-      {block.children.map((span, j) => {
-        const bold = span.marks?.includes('strong')
-        const italic = span.marks?.includes('em')
-        if (!bold && !italic) return span.text
-        return (
-          <span key={span._key ?? j} style={{
-            fontWeight: bold ? 500 : undefined,
-            fontStyle: italic ? 'italic' : undefined,
-          }}>
-            {span.text}
-          </span>
-        )
-      })}
-    </p>
-  ))
-}
-
-function TextSlideView({ slide }: { slide: TextSlide }) {
-  return (
-    <div style={{
-      height: '100%',
-      width: TEXT_SLIDE_W,
-      paddingLeft: SLIDE_TEXT_INSET,
-      paddingRight: SLIDE_TEXT_INSET,
-      display: 'flex',
-      alignItems: 'center',
-      boxSizing: 'border-box',
-    }}>
-      <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 24,
-        maxHeight: '100%',
-        overflowY: 'auto',
-      }}>
-        {/* 영문 (주) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{renderBlocks(slide.body.en, 1)}</div>
-        {/* 한글 (종) — 있을 때만 */}
-        {slide.body.ko && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{renderBlocks(slide.body.ko, 0.6)}</div>
-        )}
       </div>
     </div>
   )
@@ -576,21 +514,24 @@ function MetaField({ label, value }: { label: string; value?: string }) {
   )
 }
 
-function SlideContent({ slide, nearCenter, finePointer, onDiagramHover }: {
+function SlideContent({ slide, coverImage, width, canFocus, nearCenter, finePointer, onDiagramHover }: {
   slide: ProjectSlide
+  coverImage?: React.ReactNode
+  width: number
+  canFocus: boolean
   nearCenter: boolean
   finePointer: boolean
   onDiagramHover: (hovering: boolean) => void
 }) {
   switch (slide.kind) {
     case 'image':
-      return <ImageSlideView slide={slide} />
+      return <ImageSlideView slide={slide}>{coverImage}</ImageSlideView>
     case 'diagramSet':
       return <DiagramSetSlideView slide={slide} active={nearCenter} finePointer={finePointer} onHoverChange={onDiagramHover} />
     case 'credits':
       return <CreditsSlideView slide={slide} />
     case 'text':
-      return <TextSlideView slide={slide} />
+      return <DesktopTextSlide slide={slide} width={width} canFocus={canFocus} onControlHover={onDiagramHover} />
     case 'quote':
       return <QuoteSlideView slide={slide} />
     case 'video':
@@ -616,6 +557,29 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
     () => (project.coverImage ? sanityThumb(project.coverImage, 800) : ''),
     [project.coverImage],
   )
+  const [coverStatus, setCoverStatus] = useState<Record<string, CoverImageStatus>>({})
+  const reportCoverStatus = useCallback((src: string, status: CoverImageStatus) => {
+    setCoverStatus(prev => prev[src] === status ? prev : { ...prev, [src]: status })
+  }, [])
+  const original = project.coverImage
+  const previewReady = coverStatus[morphThumbSrc] === 'ready'
+  const originalReady = !!original && coverStatus[original] === 'ready'
+  const useCardFallback = !!original && coverStatus[original] === 'failed'
+    && coverStatus[morphThumbSrc] === 'failed'
+  const cardReady = coverStatus[coverThumb] === 'ready'
+  const bestCover = originalReady ? original : previewReady ? morphThumbSrc : cardReady ? coverThumb : null
+
+  function coverLayers(report?: typeof reportCoverStatus) {
+    if (!original) return null
+    return <>
+      {useCardFallback && <div style={{ position: 'absolute', inset: 0, background: project.coverColor ?? '#1E1C18' }} />}
+      {useCardFallback && coverThumb !== original && coverThumb !== morphThumbSrc &&
+        <GridCoverImage src={coverThumb} visible={cardReady} onStatus={report} />}
+      {morphThumbSrc !== original &&
+        <GridCoverImage src={morphThumbSrc} visible={previewReady} onStatus={report} />}
+      <GridCoverImage src={original} visible={originalReady} fade={previewReady} onStatus={report} />
+    </>
+  }
   const finePointer = useFinePointer()
 
   const rootRef = useRef<HTMLDivElement>(null)
@@ -623,12 +587,12 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
   const trackRef = useRef<HTMLDivElement>(null)     // transform 적용 대상 (측정 용도 없음)
 
   // ── Idle→Active 모프 전환 ──
-  const [morphing, setMorphing] = useState(false)
+  const [morphing, setMorphing] = useState(enterRect !== null)
+  const [entryStarted, setEntryStarted] = useState(enterRect === null)
   const [morphRect, setMorphRect] = useState<MorphRect | null>(null)
   const [morphVisible, setMorphVisible] = useState(false)   // 모프 레이어 표시 — morphing과 분리 (크로스페이드)
-  // 모프 레이어 상위(원본/카드 썸네일) 표시 여부. 진입에서는 원본 onLoad가, 역-morph에서는
-  // 도착 직전 타이머가 켠다. 하위 레이어가 그 전까지 화면을 채워 깜빡임을 막는다 (작업 ①·③)
-  const [morphFullLoaded, setMorphFullLoaded] = useState(false)
+  // 복귀 도착 직전에 목록과 같은 크롭으로 바꾼다.
+  const [showReturnThumb, setShowReturnThumb] = useState(false)
   // 역-morph 출발 이미지 = 지금 보고 있던 슬라이드. 진입 시에는 null(= 커버 썸네일에서 출발)
   const [morphFromSrc, setMorphFromSrc] = useState<string | null>(null)
   // 역-morph 동안 흰 배경을 유지해 그리드 조기 노출을 막는다 — 진입의 역재생 대칭 (작업 ②)
@@ -692,6 +656,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
   // ── 폭 결정론화 — rects는 ratios·vpSize의 순수 함수 (DOM 측정 없음) ──
   const slideH = vpSize.h * SLIDE_H_RATIO
   const diagramH = vpSize.h * DIAGRAM_H_RATIO
+  const textRoom = viewportW - META_SLOT_W - 2 * SLIDE_GAP_PX
 
   const rects = useMemo(() => {
     const widths: number[] = [META_SLOT_W]   // 트랙 자식 0 = 정보 슬라이드 (패딩 포함 슬롯 폭)
@@ -699,7 +664,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
       slides.forEach((slide, i) => {
         const ratio = ratios?.[i] ?? FALLBACK_RATIO
         if (slide.kind === 'credits') widths.push(CREDITS_SLIDE_W)
-        else if (slide.kind === 'text') widths.push(TEXT_SLIDE_W)
+        else if (slide.kind === 'text') widths.push(getDesktopTextSlideWidth(slide, textRoom))
         else if (slide.kind === 'quote') widths.push(QUOTE_SLIDE_W)
         else if (slide.kind === 'video') widths.push((16 / 9) * slideH)
         else if (isDiagram(slide)) widths.push(ratio * diagramH)
@@ -715,7 +680,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
       x += w + SLIDE_GAP_PX
     }
     return out
-  }, [slides, ratios, slideH, diagramH])
+  }, [slides, ratios, slideH, diagramH, textRoom])
 
   // 트랙 자식 인덱스 공간: 0 = 정보 슬라이드, 1.. = 콘텐츠 슬라이드
   const centers = rects.map(r => r.x + r.w / 2)
@@ -726,10 +691,16 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
   // ⚠ centers[i](슬롯 중심) 기준 역산은 실제 이미지 폭을 반영하지 못한다 — 폐기.
   //   초기 진입·화살표·리사이즈 재중앙 전부 이 한 함수를 쓴다(경로 간 24px 어긋남 방지).
   //   반환값 px 정수. transform 퍼센트 정렬은 쓰지 않는다(Safari).
-  const centerScroll = (i: number) =>
-    i >= 0 && i < rects.length
-      ? Math.round((TRACK_INSET + rects[i].x) - (viewportW / 2 - rects[i].w / 2))
-      : 0
+  const centerScroll = (i: number) => {
+    const rect = rects[i]
+    if (!rect) return 0
+    const centeredLeft = (viewportW - rect.w) / 2
+    // 서술문은 가운데로 오되, 왼쪽의 고정 요약란이 첫 열을 덮지 않도록 한다.
+    const left = slides[i - 1]?.kind === 'text'
+      ? Math.max(centeredLeft, META_MARGIN + META_SLOT_W + SLIDE_GAP_PX)
+      : centeredLeft
+    return Math.round(TRACK_INSET + rect.x - left)
+  }
 
   // 모든 슬라이드를 뷰포트 정중앙에 스냅 가능하게 — 콘텐츠 슬라이드(인덱스 1..)의
   // centerScroll 최소/최대를 경계로 삼는다. 양 끝 슬라이드에서 반대편 여백은 허용한다.
@@ -785,18 +756,21 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
   // 진입(idle→active): 클릭 카드 rect → 중앙정렬된 히어로 rect
   // 복귀(active→idle): 현재 히어로 화면 rect → 클릭 카드 rect (역-morph)
   // rects·centers는 vpSize 파생이므로 vpSize.w > 0 인 렌더에서만 모프를 발동한다.
+  const canStartEntry = mode === 'active' && vpSize.w > 0 && vpSize.h > 0
+    && (!enterRect || !original || !!bestCover || (useCardFallback && coverStatus[coverThumb] === 'failed'))
   useEffect(() => {
     const prev = prevModeRef.current
     prevModeRef.current = mode
 
-    if (mode === 'active' && !morphStartedRef.current && vpSize.w > 0 && rootRef.current) {
+    if (canStartEntry && !morphStartedRef.current && rootRef.current) {
       morphStartedRef.current = true
+      setEntryStarted(true)
       setFadingOut(false)
       // 이전 세션(역-morph)의 잔존 차단 — 배경 유지·출발 이미지·상위 레이어를 초기화한다.
       // 특히 holdBackdrop이 남으면 다음 닫기에서 배경이 걷히지 않는다 (작업 ② 정리)
       setHoldBackdrop(false)
       setMorphFromSrc(null)
-      setMorphFullLoaded(false)
+      setShowReturnThumb(false)
 
       const { rects: rc, clampScroll: cs, centerScroll: ccs } = geomRef.current
       const rh = rootRef.current.clientHeight
@@ -813,12 +787,11 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
 
       // ── 직접 진입(enterRect === null) — morph 생략, 콘텐츠 즉시 표시 (GRID_URL_split §3-1) ──
       // 새로고침·공유로 /work-grid/[slug]를 열면 출발 카드 rect가 존재하지 않는다. 모프 레이어를
-      // 아예 띄우지 않고 트랙·정보 슬라이드만 켠다(직후 trackIn/infoIn effect가 페이드인 처리).
+      // 아예 띄우지 않고 트랙·정보 슬라이드만 켠다.
       if (enterRect === null) {
         setMorphing(false)
         setMorphVisible(false)
         setMorphRect(null)
-        setMorphFullLoaded(false)
         setTrackIn(true)
         setInfoIn(true)
         return
@@ -871,7 +844,6 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
         setTimeout(() => {
           if (cancelled) return
           setMorphRect(null)
-          setMorphFullLoaded(false)   // 다음 morph가 상위 레이어를 물려받지 않도록 초기화
         }, MORPH_MS + MORPH_HOLD_MS + MORPH_FADE_MS),
       )
 
@@ -880,6 +852,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
 
     // 개조 3 — 역-morph. 링월(즉시 리셋)과 달리 카드 rect로 축소 복귀한다
     if (mode === 'idle' && prev === 'active') {
+      if (enterRect && !morphStartedRef.current) return  // 아직 목록 카드가 그대로 보이는 중
       morphStartedRef.current = false
       setMorphing(false)
       setTrackIn(false)
@@ -917,10 +890,10 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
 
         // 출발 이미지도 그 슬라이드여야 자연스럽다. image 슬라이드가 아니면(텍스트·인용·
         // 크레딧·다이어그램셋) null로 두어 커버 썸네일에서 출발한다 — rect만 현재 자리를 쓴다
-        const fromSrc = curSlide && curSlide.kind === 'image' ? curSlide.src : null
+        const fromSrc = curSlide?.kind === 'image' && curSlide.src !== original ? curSlide.src : bestCover
         setMorphFromSrc(fromSrc)
         // 상위(카드 썸네일)는 도착 직전에 올린다. 여기서는 반드시 내려둔 채 시작
-        setMorphFullLoaded(false)
+        setShowReturnThumb(false)
 
         // 작업 ② — 배경을 morph 도착까지 유지한다. 300ms에 걷히던 기존 동작은 역-morph
         // 700ms의 남은 400ms를 허공에서 재생시켜 "다른 카드 위에서 축소"처럼 보이게 했다
@@ -939,7 +912,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
           // 완전히 같은 URL·같은 크롭이 되어 그리드로 이음매 없이 넘어간다
           setTimeout(() => {
             if (cancelled) return
-            setMorphFullLoaded(true)
+            setShowReturnThumb(true)
           }, Math.max(0, MORPH_MS - MORPH_SWAP_LEAD_MS)),
           // 배경은 도착과 함께 걷히도록 페이드 지속만큼 앞당겨 해제한다
           setTimeout(() => {
@@ -950,7 +923,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
             if (cancelled) return
             setMorphVisible(false)
             setMorphRect(null)
-            setMorphFullLoaded(false)
+            setShowReturnThumb(false)
             setMorphFromSrc(null)
           }, MORPH_MS + REVERSE_MORPH_TAIL_MS),
         )
@@ -966,7 +939,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
       // holdBackdrop은 켜지 않는다 — 이 경로는 기존 페이드아웃 동작 그대로다 (작업 ② 단서)
       setMorphVisible(false)
       setMorphRect(null)
-      setMorphFullLoaded(false)
+      setShowReturnThumb(false)
       setMorphFromSrc(null)
       setFadingOut(true)
       timersRef.current.push(setTimeout(() => {
@@ -976,7 +949,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
       }, FADE_OUT_MS))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, vpSize.w, vpSize.h])
+  }, [mode, canStartEntry])
 
   // 개조 4 — ESC로 닫기 (화살표 키 핸들러와 별도 effect. 충돌 없음)
   useEffect(() => {
@@ -988,24 +961,28 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
 
   // 정보 슬라이드 텍스트 — 모프 완료 후 400ms 페이드인 (텍스트라 비율과 무관 — 기존 타이밍 유지)
   useEffect(() => {
-    if (mode !== 'active' || morphing) {
+    if (mode !== 'active' || morphing || !entryStarted) {
       setInfoIn(false)
       return
     }
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setInfoIn(true)))
     return () => cancelAnimationFrame(raf)
-  }, [mode, morphing])
+  }, [mode, morphing, entryStarted])
 
   // 트랙 페이드 인 — 모프 종료 후 400ms 페이드 (월 재배열 400ms와 동기). 비율은 동기 계산 — 대기 상태 소멸
   useEffect(() => {
-    if (mode !== 'active' || morphing) {
+    if (mode !== 'active' || morphing || !entryStarted) {
       setTrackIn(false)
+      return
+    }
+    if (!enterRect) {
+      setTrackIn(true)
       return
     }
     setTrackIn(false)
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setTrackIn(true)))
     return () => cancelAnimationFrame(raf)
-  }, [mode, morphing, project.id])
+  }, [mode, morphing, entryStarted, enterRect, project.id])
 
   // active 중 프로젝트 교체 시 리셋
   useEffect(() => {
@@ -1102,13 +1079,12 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
   // 카운터: 정보 슬라이드 제외 — 콘텐츠 슬라이드 번호(1..) 기준
   const displayIdx = Math.min(Math.max(nearest, 1), total)
 
-  // 정보 슬라이드 본문 — 항상 sticky 오버레이 한 곳에만 렌더된다
-  // (GRID_CONTENT_meta_sticky_260804 작업 ①. 트랙 자식 0은 폭 예약 전용 빈 자리)
+  // 정보 슬라이드 본문 — 트랙의 첫 자식에 표시한다.
   const infoContent = (
     <>
       {/* ── Back — 정보 슬라이드 최상단(careerNo 위). 좌상단 로고와 겹치지 않도록
           오버레이가 아니라 트랙 안에 둔다 (v2 §3). 링월 ContentArea의 버튼 스타일 동일 ── */}
-      <div>
+      <div data-summary-back>
         <button
           onClick={onBack}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1132,7 +1108,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
       </div>
 
       {/* 타이틀 세트 — 고정 높이 슬롯. AWARDS 시작 y를 전 프로젝트 동일화 */}
-      <div style={{ minHeight: TITLE_SET_MIN_H, marginBottom: 14 }}>
+      <div data-summary-title>
         {/* 프로젝트 코드 — careerNo 3자리 zero-pad 규약 (ContentArea와 동일) */}
         <div style={{
           fontSize: 9,
@@ -1187,13 +1163,13 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
       })()}
 
       {/* CLIENT + LOCATION — 하나의 논리 블록 (2블록과 동일 내부 간격) */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div data-summary-fields>
         <MetaField label="CLIENT" value={project.client} />
         <MetaField label="LOCATION" value={project.location} />
       </div>
 
       {/* 2블록 — TYPOLOGY / SIZE / STATUS / YEAR 세로 스택 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div data-summary-fields>
         <MetaField label="TYPOLOGY" value={project.type} />
         <MetaField
           label={project.size ? sizeLabel(project.size) : 'SIZE'}
@@ -1255,7 +1231,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
         overflow: 'hidden',
         // holdBackdrop — 역-morph가 카드 자리에 도착할 때까지 배경을 유지한다. idle 즉시
         // 걷히던 기존 동작은 morph 700ms의 나머지를 그리드 위에서 재생시켰다 (작업 ②)
-        background: (mode === 'active' || holdBackdrop) ? '#FFFFFF' : 'transparent',
+        background: ((mode === 'active' && entryStarted) || holdBackdrop) ? '#FFFFFF' : 'transparent',
         transition: `background-color ${BACKDROP_FADE_MS}ms ease-out`,
       }}
     >
@@ -1305,7 +1281,7 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
                       폭 META_SLOT_W 예약은 rects 인덱싱(0=정보, 1..=콘텐츠)·중앙정렬이 의존하므로 필수 유지
                       (rects widths[0]와 반드시 동일한 상수를 참조할 것).
                       transform은 레이아웃 폭에 영향을 주지 않으므로 rects는 그대로 유효하다 */}
-                  <div style={{
+                  <ProjectSummary titleSlot={TITLE_SET_MIN_H} style={{
                     width: META_SLOT_W,
                     flexShrink: 0,
                     height: slideH,
@@ -1314,10 +1290,6 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
                     zIndex: 7,                        // 이웃 슬라이드 위에 얹히도록 (겹칠 때 메타가 위)
                     transform: `translateX(${metaShift}px)`,                      // sticky 클램프
                     transition: animated && !dragging ? `transform 600ms ${EASE}` : 'none',  // 트랙과 동일
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'flex-start',
-                    gap: META_GAP,
                     paddingLeft: META_PAD_X,   // 260804: 302 - 16 - 16 = 텍스트 실폭 INFO_SLIDE_W(270) 유지
                     paddingRight: META_PAD_X,
                     paddingTop: META_TOP_PAD,
@@ -1327,10 +1299,9 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
                     backdropFilter: 'blur(10px)',               // 작업 ② — 뿌옇게 유지
                     WebkitBackdropFilter: 'blur(10px)',
                     opacity: infoIn ? 1 : 0,
-                    overflowY: 'auto',
                   }}>
                     {infoContent}
-                  </div>
+                  </ProjectSummary>
 
                   {slides.length > 0 ? slides.map((slide, idx) => (
                     <div
@@ -1343,7 +1314,16 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
                         position: 'relative',
                       }}
                     >
-                      <SlideContent slide={slide} nearCenter={isNearCenter(idx + 1)} finePointer={finePointer} onDiagramHover={setDiagramHover} />
+                      <SlideContent
+                        slide={slide}
+                        coverImage={idx === 0 && original ? coverLayers(reportCoverStatus) : undefined}
+                        width={rects[idx + 1].w}
+                        canFocus={rects[idx + 1].x - scrollPos >= META_SLOT_W - 1
+                          && rects[idx + 1].x + rects[idx + 1].w - scrollPos <= viewportW + 1}
+                        nearCenter={isNearCenter(idx + 1)}
+                        finePointer={finePointer}
+                        onDiagramHover={setDiagramHover}
+                      />
                     </div>
                   )) : (
                     <div style={{
@@ -1399,71 +1379,21 @@ export function GridContentArea({ project, mode, enterRect, onBack }: GridConten
         </>
       )}
 
-      {/* ── 모프 레이어: 카드 rect ↔ 현재 슬라이드 rect ──
-          2겹이다. 두 겹은 **동일한 rect·objectFit**을 공유해야 교체 순간 어긋나지 않는다.
-            하위 = 즉시 그려져야 하는 쪽. 진입에서는 폭 전용 저해상 썸네일(morphThumbSrc —
-                   상위 원본과 화각 동일, crop_match §2-2), 역-morph에서는 보고 있던 슬라이드
-                   원본(morphFromSrc).
-            상위 = 목적지 이미지. 진입에서는 원본(onLoad 시), 역-morph에서는 카드 썸네일
-                   (도착 직전 타이머). 둘 다 morphFullLoaded 하나로 켠다. */}
+      {/* 확대 레이어와 도착한 트랙은 같은 사진을 보여준다. 디코딩 중인 원본은 둘 다 감춘다. */}
       {morphRect && (
-        project.coverImage ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={morphFromSrc ?? morphThumbSrc}
-              alt=""
-              draggable={false}
-              style={{
-                position: 'absolute',
-                top: morphRect.top,
-                left: morphRect.left,
-                width: morphRect.width,
-                height: morphRect.height,
-                objectFit: 'cover',
-                opacity: morphVisible ? 1 : 0,
-                transition: `all ${MORPH_MS}ms ${EASE}, opacity ${MORPH_FADE_MS}ms ease-out`,
-                pointerEvents: 'none',
-                zIndex: 6,
-              }}
-            />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={morphFromSrc ? coverThumb : project.coverImage}
-              alt=""
-              draggable={false}
-              // 역-morph(morphFromSrc 있음)에서는 onLoad로 켜지 않는다 — 카드 썸네일은 이미
-              // 캐시돼 즉시 load되므로, 켜면 출발 프레임에서 곧바로 커버로 튄다. 그 경로는
-              // 도착 직전 타이머가 켠다
-              onLoad={() => { if (!morphFromSrc) setMorphFullLoaded(true) }}
-              style={{
-                position: 'absolute',
-                top: morphRect.top,
-                left: morphRect.left,
-                width: morphRect.width,
-                height: morphRect.height,
-                objectFit: 'cover',
-                opacity: morphVisible && morphFullLoaded ? 1 : 0,
-                transition: `all ${MORPH_MS}ms ${EASE}, opacity ${FULL_FADE_MS}ms ease-out`,
-                pointerEvents: 'none',
-                zIndex: 7,
-              }}
-            />
-          </>
-        ) : (
-          <div style={{
-            position: 'absolute',
-            top: morphRect.top,
-            left: morphRect.left,
-            width: morphRect.width,
-            height: morphRect.height,
-            background: project.coverColor ?? '#1E1C18',
-            opacity: morphVisible ? 1 : 0,
-            transition: `all ${MORPH_MS}ms ${EASE}, opacity ${MORPH_FADE_MS}ms ease-out`,
-            pointerEvents: 'none',
-            zIndex: 6,
-          }} />
-        )
+        <div style={{
+          position: 'absolute', ...morphRect,
+          background: original ? undefined : project.coverColor ?? '#1E1C18',
+          opacity: morphVisible ? 1 : 0,
+          transition: `all ${MORPH_MS}ms ${EASE}, opacity ${MORPH_FADE_MS}ms ease-out`,
+          pointerEvents: 'none', zIndex: 6,
+        }}>
+          {morphFromSrc
+            ? <GridCoverImage src={morphFromSrc} visible />
+            : coverLayers()}
+          {mode === 'idle' && coverThumb &&
+            <GridCoverImage src={coverThumb} visible={showReturnThumb && cardReady} onStatus={reportCoverStatus} fade />}
+        </div>
       )}
     </div>
   )

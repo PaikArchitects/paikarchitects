@@ -1,0 +1,104 @@
+.frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.preview {
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+}
+
+.stack {
+  --title-slot: 160px;
+  --spacing: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px + 10px * var(--spacing));
+}
+
+.stack [data-summary-title] {
+  min-height: var(--title-slot);
+  margin-bottom: calc(14px * var(--spacing));
+}
+
+.stack [data-summary-fields] {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px + 8px * var(--spacing));
+}
+
+.open {
+  display: none;
+  align-self: flex-start;
+  flex: none;
+  padding: 4px 0;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.frame[data-overflow] .open {
+  display: block;
+}
+
+.frame[data-overflow] .preview {
+  mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent);
+}
+
+.dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: white;
+  color: #080706;
+  font-family: inherit;
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog::backdrop {
+  background: rgb(8 7 6 / 28%);
+}
+
+.dialogHeader {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 24px;
+  border-bottom: 1px solid rgb(8 7 6 / 14%);
+  font-size: 13px;
+}
+
+.dialogHeader button {
+  cursor: pointer;
+}
+
+.dialogBody {
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog .stack {
+  --title-slot: 0px;
+}
+
+.dialog [data-summary-back] {
+  display: none;
+}

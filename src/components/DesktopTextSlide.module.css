@@ -1,0 +1,111 @@
+.frame {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  width: 100%;
+  padding-inline: min(40px, 5%) min(20px, 2.5%);
+  font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #0a0908;
+}
+
+.scroller {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-color: #aaa8a4 transparent;
+  scrollbar-width: thin;
+  overscroll-behavior-y: contain;
+}
+
+.scroller:focus-visible,
+.selector button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
+.copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  padding-right: 20px;
+}
+
+.copy[data-parallel='true'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(28px, 3vw, 48px);
+}
+
+.column {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.75;
+  letter-spacing: -0.01em;
+  font-weight: 300;
+  overflow-wrap: anywhere;
+}
+
+.column:lang(ko) {
+  color: rgb(10 9 8 / 88%);
+  font-weight: 400;
+  letter-spacing: 0;
+  word-break: keep-all;
+}
+
+.copy[data-aligned-lead='true'] {
+  row-gap: 12px;
+}
+
+.copy[data-aligned-lead='true'] .column {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  align-self: stretch;
+  align-items: start;
+}
+
+.paragraphs {
+  display: grid;
+  gap: 12px;
+}
+
+.column p {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.column strong {
+  font-weight: 550;
+}
+
+.column em {
+  font-style: italic;
+}
+
+.selector {
+  flex: none;
+  display: flex;
+  gap: 12px;
+  align-self: flex-start;
+  margin-bottom: 12px;
+}
+
+.selector button {
+  appearance: none;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: #686763;
+  min-height: 26px;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.selector button[aria-pressed='true'] {
+  color: #0a0908;
+  border-bottom-color: currentColor;
+}

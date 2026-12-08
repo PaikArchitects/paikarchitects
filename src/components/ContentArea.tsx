@@ -1,10 +1,14 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CreditsSlide, DiagramSetSlide, ImageSlide, PortableTextBlock, Project, ProjectSlide, QuoteSlide, TextSlide, VideoSlide } from '@/types'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CreditsSlide, DiagramSetSlide, ImageSlide, Project, ProjectSlide, QuoteSlide, VideoSlide } from '@/types'
+import { DesktopTextSlide, getDesktopTextSlideWidth } from './DesktopTextSlide'
 import { useFinePointer } from '@/hooks/useFinePointer'
 import { BilingualText } from '@/lib/bilingual'
 import { sizeLabel, sizeValue, splitRole } from '@/lib/projectMeta'
+import { ProjectSummary } from './ProjectSummary'
+import { GridCoverImage, type CoverImageStatus } from './GridCoverImage'
+import { sanityThumb } from '@/lib/imageUrl'
 
 const FONT = "'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
 
@@ -15,9 +19,8 @@ const INFO_SLIDE_W = 270     // 세로 스택 — 수평 4열 폐기 (260714-B).
 // 260804: 폭 240→270 확대에 따른 재산출. 기존 175 → 160 (비례 146 + 여유 14)
 const TITLE_SET_MIN_H = 160
 const CREDITS_SLIDE_W = 420
-const TEXT_SLIDE_W = 560     // 서술문 — 한글 본문 가독 폭
 const QUOTE_SLIDE_W = 460    // 인용문 — 본문보다 좁게 하여 위계 부여
-// 텍스트·인용 슬라이드 좌우 인셋. 폭 상수(rects·모프 참조)는 불변, 내부만 좁힌다
+// 인용 슬라이드 내부의 좌우 여백
 const SLIDE_TEXT_INSET = 40
 const SLIDE_GAP_PX = 24
 const TRACK_INSET = 24       // 트랙 뷰포트 좌측 오프셋 — 뷰포트 좌측 모서리가 곧 클립 라인 (Back/타이틀 좌측 라인과 정렬)
@@ -79,15 +82,32 @@ function splitCaption(caption: string): { label: string; description: string } {
   }
 }
 
-// ── 이미지 슬라이드: 외피가 계산 폭을 예약 — img는 박스를 100% 채움 (기존 slide-img 시각 결과 유지) ──
-function ImageSlideView({ slide }: { slide: ImageSlide }) {
+// 미리보기·확대·상세에서 왼쪽 카드와 같은 사진을 먼저 그리고, 원본만 부드럽게 올린다.
+function RingCover({ src, alt = '' }: { src: string; alt?: string }) {
+  const preview = sanityThumb(src, 480) // 왼쪽 링월 카드와 동일한 URL
+  const [fullReady, setFullReady] = useState(false)
+  const onStatus = useCallback((_src: string, status: CoverImageStatus) => {
+    setFullReady(status === 'ready')
+  }, [])
+
+  return <>
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img src={preview} alt={alt} draggable={false} decoding="sync" style={{
+      display: 'block', width: '100%', height: '100%', objectFit: 'cover',
+    }} />
+    {preview !== src && <GridCoverImage src={src} visible={fullReady} onStatus={onStatus} fade />}
+  </>
+}
+
+// 이미지 슬라이드의 외피가 계산 폭을 예약한다.
+function ImageSlideView({ slide, cover = false }: { slide: ImageSlide; cover?: boolean }) {
   const en = slide.caption?.en ? splitCaption(slide.caption.en) : null
   const ko = slide.caption?.ko ? splitCaption(slide.caption.ko) : null
 
   return (
     <div style={{ height: '100%', position: 'relative' }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      {cover ? <RingCover key={slide.src} src={slide.src} /> : <img
         src={slide.src}
         alt=""
         draggable={false}
@@ -97,7 +117,7 @@ function ImageSlideView({ slide }: { slide: ImageSlide }) {
           objectFit: 'cover',
           display: 'block',
         }}
-      />
+      />}
       {slide.caption && (
         <div style={{
           position: 'absolute',
@@ -276,67 +296,6 @@ function DiagramSetSlideView({ slide, active, finePointer, onHoverChange }: {
         <div style={{ fontSize: 11, opacity: 0.5, color: '#0a0908', marginTop: 4 }}>
           {String(subIdx + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
         </div>
-      </div>
-    </div>
-  )
-}
-
-// ── 본문 텍스트: 좌정렬, 슬라이드 높이 내 수직 중앙. 폭은 상수 ──
-function renderBlocks(blocks: PortableTextBlock[], opacity: number) {
-  return blocks.map((block, i) => (
-    <p key={block._key ?? i} style={{
-      margin: 0,
-      fontFamily: FONT,
-      fontSize: 14,
-      fontWeight: 300,
-      lineHeight: 1.75,
-      letterSpacing: '-0.01em',
-      color: '#0a0908',
-      opacity,
-      wordBreak: 'keep-all',
-      whiteSpace: 'pre-line',
-    }}>
-      {block.children.map((span, j) => {
-        const bold = span.marks?.includes('strong')
-        const italic = span.marks?.includes('em')
-        if (!bold && !italic) return span.text
-        return (
-          <span key={span._key ?? j} style={{
-            fontWeight: bold ? 500 : undefined,
-            fontStyle: italic ? 'italic' : undefined,
-          }}>
-            {span.text}
-          </span>
-        )
-      })}
-    </p>
-  ))
-}
-
-function TextSlideView({ slide }: { slide: TextSlide }) {
-  return (
-    <div style={{
-      height: '100%',
-      width: TEXT_SLIDE_W,
-      paddingLeft: SLIDE_TEXT_INSET,
-      paddingRight: SLIDE_TEXT_INSET,
-      display: 'flex',
-      alignItems: 'center',
-      boxSizing: 'border-box',
-    }}>
-      <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 24,
-        maxHeight: '100%',
-        overflowY: 'auto',
-      }}>
-        {/* 영문 (주) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{renderBlocks(slide.body.en, 1)}</div>
-        {/* 한글 (종) — 있을 때만 */}
-        {slide.body.ko && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{renderBlocks(slide.body.ko, 0.6)}</div>
-        )}
       </div>
     </div>
   )
@@ -534,21 +493,24 @@ function MetaField({ label, value }: { label: string; value?: string }) {
   )
 }
 
-function SlideContent({ slide, nearCenter, finePointer, onDiagramHover }: {
+function SlideContent({ slide, cover, width, canFocus, nearCenter, finePointer, onDiagramHover }: {
   slide: ProjectSlide
+  cover: boolean
+  width: number
+  canFocus: boolean
   nearCenter: boolean
   finePointer: boolean
   onDiagramHover: (hovering: boolean) => void
 }) {
   switch (slide.kind) {
     case 'image':
-      return <ImageSlideView slide={slide} />
+      return <ImageSlideView slide={slide} cover={cover} />
     case 'diagramSet':
       return <DiagramSetSlideView slide={slide} active={nearCenter} finePointer={finePointer} onHoverChange={onDiagramHover} />
     case 'credits':
       return <CreditsSlideView slide={slide} />
     case 'text':
-      return <TextSlideView slide={slide} />
+      return <DesktopTextSlide slide={slide} width={width} canFocus={canFocus} onControlHover={onDiagramHover} />
     case 'quote':
       return <QuoteSlideView slide={slide} />
     case 'video':
@@ -564,13 +526,12 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
   const rootRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)     // transform 적용 대상 (측정 용도 없음)
-  const idleImgEl = useRef<HTMLImageElement | null>(null)
 
   // ── Idle→Active 모프 전환 ──
   const [morphing, setMorphing] = useState(false)
   const [morphRect, setMorphRect] = useState<MorphRect | null>(null)
   const [morphVisible, setMorphVisible] = useState(false)   // 모프 레이어 표시 — morphing과 분리 (크로스페이드)
-  const prevModeRef = useRef(mode)
+  const previousSelection = useRef({ mode, id: project.id })
 
   // ── 연속 트랙 (픽셀 스크롤 모델) ──
   // scrollPos 0 = 트랙 좌측 끝 = 뷰포트 좌측 끝 ([정보 슬라이드][히어로]가 좌측부터 보임)
@@ -581,7 +542,7 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
   const [diagramHover, setDiagramHover] = useState(false)
   const [infoIn, setInfoIn] = useState(false)
-  const [trackIn, setTrackIn] = useState(false)
+  const [trackReveal, setTrackReveal] = useState<'hidden' | 'fade' | 'instant'>('hidden')
   const dragState = useRef<{
     startX: number; startScroll: number; moved: boolean
     lastX: number; lastT: number; v: number   // 마지막 두 샘플 기반 속도 (px/ms)
@@ -619,6 +580,7 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
   // ── 폭 결정론화 — rects는 ratios·vpSize의 순수 함수 (DOM 측정 없음) ──
   const slideH = vpSize.h * SLIDE_H_RATIO
   const diagramH = vpSize.h * DIAGRAM_H_RATIO
+  const textRoom = viewportW - 2 * SLIDE_GAP_PX
 
   const rects = useMemo(() => {
     const widths: number[] = [INFO_SLIDE_W]   // 트랙 자식 0 = 정보 슬라이드
@@ -626,7 +588,7 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
       slides.forEach((slide, i) => {
         const ratio = ratios?.[i] ?? FALLBACK_RATIO
         if (slide.kind === 'credits') widths.push(CREDITS_SLIDE_W)
-        else if (slide.kind === 'text') widths.push(TEXT_SLIDE_W)
+        else if (slide.kind === 'text') widths.push(getDesktopTextSlideWidth(slide, textRoom))
         else if (slide.kind === 'quote') widths.push(QUOTE_SLIDE_W)
         else if (slide.kind === 'video') widths.push((16 / 9) * slideH)
         else if (isDiagram(slide)) widths.push(ratio * diagramH)
@@ -642,7 +604,7 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
       x += w + SLIDE_GAP_PX
     }
     return out
-  }, [slides, ratios, slideH, diagramH])
+  }, [slides, ratios, slideH, diagramH, textRoom])
 
   // 트랙 자식 인덱스 공간: 0 = 정보 슬라이드, 1.. = 콘텐츠 슬라이드
   const centers = rects.map(r => r.x + r.w / 2)
@@ -684,11 +646,11 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
   }, [vpSize.w, vpSize.h])
 
   // 모드 전환 감지 — idle→active 시 모프 시퀀스
-  useEffect(() => {
-    const prev = prevModeRef.current
-    prevModeRef.current = mode
+  useLayoutEffect(() => {
+    const prev = previousSelection.current
+    previousSelection.current = { mode, id: project.id }
 
-    if (mode === 'active' && prev === 'idle' && rootRef.current) {
+    if (mode === 'active' && prev.mode === 'idle' && rootRef.current) {
       setScrollPos(0)
       setAnimated(false)
       const rw = rootRef.current.clientWidth
@@ -703,6 +665,7 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
       const tw = th * aspect
 
       setMorphing(true)
+      setTrackReveal('hidden')
       setMorphVisible(true)
       setMorphRect({ top: 0, left: 0, width: rw, height: rh })
 
@@ -719,7 +682,10 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
       }))
 
       // 1) 모프 종료 → 트랙 페이드인 시작. 모프 레이어는 아직 유지
-      const tMorph = setTimeout(() => setMorphing(false), MORPH_MS)
+      const tMorph = setTimeout(() => {
+        setMorphing(false)
+        setTrackReveal('fade')
+      }, MORPH_MS)
       // 2) 트랙 페이드인 완료 → 모프 레이어 페이드아웃 개시
       const tHold = setTimeout(() => setMorphVisible(false), MORPH_MS + MORPH_HOLD_MS)
       // 3) 페이드아웃 완료 → rect 해제 (언마운트)
@@ -733,18 +699,25 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
       }
     }
 
-    if (mode === 'idle') {
-      // Back은 역방향 모프 없이 즉시 전환
-      setMorphing(false)
-      setMorphVisible(false)
-      setMorphRect(null)
-      setScrollPos(0)
-      setAnimated(false)
-      setDiagramHover(false)
-      setCursor(null)
+    if (mode === 'active' && prev.id === project.id) {
+      // 상세 주소로 직접 진입할 때의 첫 페이드.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setTrackReveal('fade'))
+      })
+      return () => cancelAnimationFrame(frame)
     }
+
+    // 열린 채 다른 카드를 누르면 첫 페인트부터 새 프로젝트의 첫 슬라이드를 보여준다.
+    setMorphing(false)
+    setMorphVisible(false)
+    setMorphRect(null)
+    setScrollPos(0)
+    setAnimated(false)
+    setDiagramHover(false)
+    setCursor(null)
+    setTrackReveal(mode === 'active' ? 'instant' : 'hidden')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode])
+  }, [mode, project.id])
 
   // 정보 슬라이드 텍스트 — 모프 완료 후 400ms 페이드인 (텍스트라 비율과 무관 — 기존 타이밍 유지)
   useEffect(() => {
@@ -755,23 +728,6 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setInfoIn(true)))
     return () => cancelAnimationFrame(raf)
   }, [mode, morphing])
-
-  // 트랙 페이드 인 — 모프 종료 후 400ms 페이드 (월 재배열 400ms와 동기). 비율은 동기 계산 — 대기 상태 소멸
-  useEffect(() => {
-    if (mode !== 'active' || morphing) {
-      setTrackIn(false)
-      return
-    }
-    setTrackIn(false)
-    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setTrackIn(true)))
-    return () => cancelAnimationFrame(raf)
-  }, [mode, morphing, project.id])
-
-  // active 중 프로젝트 교체 시 리셋
-  useEffect(() => {
-    setScrollPos(0)
-    setAnimated(false)
-  }, [project.id])
 
   // 화살표/키보드 이동 — 중앙 최근접 슬라이드 기준 이전/다음 중앙으로
   const goToSlide = (idx: number) => {
@@ -883,13 +839,7 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
             transition: 'opacity 1200ms ease-out',
           }}>
             {project.coverImage ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                ref={(el) => { if (el) idleImgEl.current = el }}
-                src={project.coverImage}
-                alt={project.title.en}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
+              <RingCover key={project.coverImage} src={project.coverImage} alt={project.title.en} />
             ) : (
               <div style={{ width: '100%', height: '100%', background: project.coverColor ?? '#1E1C18' }} />
             )}
@@ -948,11 +898,11 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
             onPointerUp={onPointerUp}
             onMouseLeave={() => setCursor(null)}
           >
-            {/* 페이드 래퍼 — 트랙 페이드 인 (transform은 내부 트랙에 그대로). 항상 마운트, trackIn이 가시성 제어 */}
+            {/* 첫 진입은 확대와 함께 페이드하고, 열람 중 프로젝트 교체는 즉시 표시한다. */}
             <div style={{
               height: '100%',
-              opacity: trackIn ? 1 : 0,
-              transition: 'opacity 400ms ease',
+              opacity: trackReveal === 'hidden' ? 0 : 1,
+              transition: trackReveal === 'instant' ? 'none' : 'opacity 400ms ease',
             }}>
                 <div
                   ref={trackRef}
@@ -967,23 +917,18 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
                   }}
                 >
                   {/* 트랙 첫 자식 — 정보 슬라이드. 타이틀 세트 + AWARDS + 메타 블록 */}
-                  <div style={{
+                  <ProjectSummary titleSlot={TITLE_SET_MIN_H} canFocus={scrollPos <= 1} style={{
                     width: INFO_SLIDE_W,
                     flexShrink: 0,
                     height: slideH,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'flex-start',
-                    gap: 18, // 260930 동결 예외 승인 — GridContentArea 인포 간격과 동기화
                     fontFamily: FONT,
                     color: '#080706',
                     opacity: infoIn ? 1 : 0,
                     transition: 'opacity 400ms ease',
                     boxSizing: 'border-box',
-                    overflowY: 'auto',
                   }}>
                     {/* 타이틀 세트 — 고정 높이 슬롯. AWARDS 시작 y를 전 프로젝트 동일화 */}
-                    <div style={{ minHeight: TITLE_SET_MIN_H, marginBottom: 14 }}>{/* 260930 동결 예외 승인 — GridContentArea 인포 간격과 동기화 */}
+                    <div data-summary-title>
                       {/* 프로젝트 코드 — ProjectCard와 동일한 3자리 zero-pad 규약 */}
                       <div style={{
                         fontSize: 9,
@@ -1038,13 +983,13 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
                     })()}
 
                     {/* CLIENT + LOCATION — 하나의 논리 블록 (2블록과 동일 내부 간격) */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{/* 260930 동결 예외 승인 — GridContentArea 인포 간격과 동기화 */}
+                    <div data-summary-fields>
                       <MetaField label="CLIENT" value={project.client} />
                       <MetaField label="LOCATION" value={project.location} />
                     </div>
 
                     {/* 2블록 — TYPOLOGY / SIZE / STATUS / YEAR 세로 스택 */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{/* 260930 동결 예외 승인 — GridContentArea 인포 간격과 동기화 */}
+                    <div data-summary-fields>
                       <MetaField label="TYPOLOGY" value={project.type} />
                       <MetaField
                         label={project.size ? sizeLabel(project.size) : 'SIZE'}
@@ -1090,11 +1035,11 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
                         <div style={{ fontSize: 11, fontWeight: 400, marginTop: 3, opacity: 0.25 }}>—</div>
                       )}
                     </div>
-                  </div>
+                  </ProjectSummary>
 
                   {slides.length > 0 ? slides.map((slide, idx) => (
                     <div
-                      key={idx}
+                      key={`${project.id}:${idx}`}
                       style={{
                         // 트랙 자식 인덱스 = idx + 1 (정보 슬라이드가 0) — rects의 계산 폭을 그대로 예약
                         width: rects[idx + 1]?.w ?? 0,
@@ -1103,7 +1048,16 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
                         position: 'relative',
                       }}
                     >
-                      <SlideContent slide={slide} nearCenter={isNearCenter(idx + 1)} finePointer={finePointer} onDiagramHover={setDiagramHover} />
+                      <SlideContent
+                        slide={slide}
+                        cover={idx === 0 && !!project.coverImage}
+                        width={rects[idx + 1].w}
+                        canFocus={rects[idx + 1].x - scrollPos >= -1
+                          && rects[idx + 1].x + rects[idx + 1].w - scrollPos <= viewportW + 1}
+                        nearCenter={isNearCenter(idx + 1)}
+                        finePointer={finePointer}
+                        onDiagramHover={setDiagramHover}
+                      />
                     </div>
                   )) : (
                     <div style={{
@@ -1188,39 +1142,15 @@ export function ContentArea({ project, mode, isBlacking, visible, onBack }: Cont
 
       {/* ── 모프 레이어: 풀블리드 커버 → 트랙 index 1(히어로) rect ── */}
       {morphRect && (
-        project.coverImage ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={project.coverImage}
-            alt=""
-            draggable={false}
-            style={{
-              position: 'absolute',
-              top: morphRect.top,
-              left: morphRect.left,
-              width: morphRect.width,
-              height: morphRect.height,
-              objectFit: 'cover',
-              opacity: morphVisible ? 1 : 0,
-              transition: `all ${MORPH_MS}ms ${EASE}, opacity ${MORPH_FADE_MS}ms ease-out`,
-              pointerEvents: 'none',
-              zIndex: 6,
-            }}
-          />
-        ) : (
-          <div style={{
-            position: 'absolute',
-            top: morphRect.top,
-            left: morphRect.left,
-            width: morphRect.width,
-            height: morphRect.height,
-            background: project.coverColor ?? '#1E1C18',
-            opacity: morphVisible ? 1 : 0,
-            transition: `all ${MORPH_MS}ms ${EASE}, opacity ${MORPH_FADE_MS}ms ease-out`,
-            pointerEvents: 'none',
-            zIndex: 6,
-          }} />
-        )
+        <div style={{
+          position: 'absolute', ...morphRect,
+          background: project.coverImage ? undefined : project.coverColor ?? '#1E1C18',
+          opacity: morphVisible ? 1 : 0,
+          transition: `all ${MORPH_MS}ms ${EASE}, opacity ${MORPH_FADE_MS}ms ease-out`,
+          pointerEvents: 'none', zIndex: 6,
+        }}>
+          {project.coverImage && <RingCover key={project.coverImage} src={project.coverImage} />}
+        </div>
       )}
     </div>
   )
