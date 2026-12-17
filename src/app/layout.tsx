@@ -10,6 +10,10 @@ export const metadata: Metadata = {
   title: { default: SITE_NAME, template: `%s — ${SITE_NAME}` },
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
+  verification: {
+    google: '-XDJU5VoPDU3EExOtxVY0onGiInPAuyIwUcsRJRJ4Ac',
+    other: { 'naver-site-verification': '2e75ce762ddf9805844f5683d0f93531f4dc4234' },
+  },
   authors: [{ name: 'Chang-hyun Paik' }],
   openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_US', title: SITE_NAME, description: SITE_DESCRIPTION, url: '/', images: [DEFAULT_OG_IMAGE] },
   twitter: { card: 'summary_large_image', title: SITE_NAME, description: SITE_DESCRIPTION, images: [DEFAULT_OG_IMAGE.url] },
